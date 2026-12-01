@@ -1,0 +1,12 @@
+{
+  "functions": {
+    "api/token.js": {
+      "memory": 1024,
+      "maxDuration": 10,
+      "includeFiles": "index.html"
+    }
+  },
+  "rewrites": [
+    { "source": "/([A-Za-z0-9]{20,})", "destination": "/api/token?ca=$1" }
+  ]
+}
