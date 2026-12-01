@@ -236,6 +236,53 @@ VZBN38jDpbWa30+zsSP2sJE=
         return $formatted;
     }
 
+    /**
+     * Decide the Content-Type to send back. The upstream gateway labels files
+     * with no extension as application/octet-stream, which makes browsers refuse
+     * to execute them as scripts under strict MIME checking. So: honour ?as=js,
+     * honour a real file extension, and otherwise sniff the body when the
+     * upstream type is generic. Real binary assets keep their upstream type.
+     */
+    private function resolveContentType($contentType, $url, $body) {
+        $map = [
+            'js'   => 'application/javascript; charset=utf-8',
+            'mjs'  => 'application/javascript; charset=utf-8',
+            'css'  => 'text/css; charset=utf-8',
+            'json' => 'application/json; charset=utf-8',
+            'html' => 'text/html; charset=utf-8',
+            'svg'  => 'image/svg+xml',
+        ];
+
+        $forced = isset($_GET['as']) ? strtolower(trim($_GET['as'])) : '';
+        if ($forced !== '' && isset($map[$forced])) return $map[$forced];
+
+        $path = parse_url($url, PHP_URL_PATH) ?: $url;
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        if ($ext !== '' && isset($map[$ext])) return $map[$ext];
+
+        $generic = !$contentType
+            || stripos($contentType, 'octet-stream') !== false
+            || stripos($contentType, 'text/plain') !== false;
+
+        if ($generic) {
+            $head = ltrim(substr($body, 0, 512));
+            if ($head === '') return $contentType ?: 'application/octet-stream';
+
+            if ($head[0] === '<') {
+                if (stripos($head, '<svg') === 0) return 'image/svg+xml';
+                if (stripos($head, '<!doctype html') === 0 || stripos($head, '<html') !== false) {
+                    return 'text/html; charset=utf-8';
+                }
+            }
+
+            if (preg_match('/^(!function|\(function|\(\(\)|import[\s({]|export[\s{*]|["\']use strict["\']|\/\*|const |let |var |class |function )/', $head)) {
+                return 'application/javascript; charset=utf-8';
+            }
+        }
+
+        return $contentType;
+    }
+
 
     public function handle($endpoint, $type) {
         try {
@@ -277,9 +324,12 @@ VZBN38jDpbWa30+zsSP2sJE=
             $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
             curl_close($ch);
 
+            $contentType = $this->resolveContentType($contentType, $url, $response);
+
             header('Access-Control-Allow-Origin: *');
             header('Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS');
             header('Access-Control-Allow-Headers: *');
+            header('X-Content-Type-Options: nosniff');
             if ($contentType) header('Content-Type: ' . $contentType);
 
             http_response_code($httpCode);
